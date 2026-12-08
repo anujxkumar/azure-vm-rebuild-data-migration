@@ -14,10 +14,21 @@
 
 ---
 
+## Contents
+- [1. Overview & scope](#1-overview--scope)
+- [2. Review / discovery](#2-review--discovery)
+- [3. Planning](#3-planning)
+- [4. Deployment / configuration](#4-deployment--configuration)
+- [5. Validation & testing](#5-validation--testing)
+- [6. Rollback](#6-rollback)
+- [7. Common pitfalls (from Microsoft documentation and common practice)](#7-common-pitfalls-from-microsoft-documentation-and-common-practice)
+- [8. Lessons learned (apply on every build)](#8-lessons-learned-apply-on-every-build)
+- [References](#references)
+
 ## 1. Overview & scope
 
 ### Rebuild or lift-and-shift?
-| Signal | Rebuild (this guide) | Lift-and-shift ([azure-migrate-server-migration](https://github.com/kumarxanuj/azure-migrate-server-migration)) |
+| Signal | Rebuild (this guide) | Lift-and-shift ([azure-migrate-server-migration](https://github.com/anujxkumar/azure-migrate-server-migration)) |
 |---|---|---|
 | OS end of support (2012 R2/2016) | ✅ New OS in Azure | Needs an in-place upgrade or ESU |
 | Server is mainly a **data** role (file, print, simple IIS) | ✅ Data copy is easy | Works, but carries old baggage |
@@ -56,7 +67,7 @@ Seed time (hours) ≈ data (GB) × 8 / (usable Mbps × 3.6). Example: 2 TB over 
 ## 3. Planning
 | Decision | Recommendation |
 |---|---|
-| Connectivity | S2S VPN/ER in place first ([azure-s2s-vpn-gateway](https://github.com/kumarxanuj/azure-s2s-vpn-gateway)) |
+| Connectivity | S2S VPN/ER in place first ([azure-s2s-vpn-gateway](https://github.com/anujxkumar/azure-s2s-vpn-gateway)) |
 | Target VM | Windows Server 2022/2025, Trusted Launch, data disk(s) on Premium SSD v2 or Premium SSD sized to IOPS, domain-joined, Azure Backup |
 | Copy method (file server) | **Storage Migration Service** if you also want to cut over the server identity (name/IP) automatically; **Robocopy** for full control |
 | Cutover pattern | (1) DFS-N target swap (best), (2) CNAME alias + SPN and `DisableStrictNameChecking`, or (3) SMS identity cutover |
@@ -69,14 +80,37 @@ Seed time (hours) ≈ data (GB) × 8 / (usable Mbps × 3.6). Example: 2 TB over 
 
 ### Phase 1: Build the target VM
 1. Deploy the VM ([`New-TargetVM.ps1`](scripts/powershell/New-TargetVM.ps1) or [`terraform/`](terraform/)): no public IP, static private IP, data disk, accelerated networking, Trusted Launch.
+   ```powershell
+   Connect-AzAccount
+   .\scripts\powershell\New-TargetVM.ps1 -ResourceGroup rg-fileserver -Location eastus -VMName FS01-AZ `
+       -SubnetId '<subnet-resource-id>' -PrivateIp 10.1.2.10 -Size Standard_D4s_v5 `
+       -ImageSku 2022-datacenter-azure-edition -DataDiskGB 1024 -DataDiskType Premium_LRS -Zone 1
+   ```
+   Terraform: `cd terraform && terraform init && terraform plan -out vm.tfplan && terraform apply vm.tfplan`.
 2. Domain-join it (the Terraform uses the JsonADDomainExtension; or join manually) and place it in the right OU for GPOs.
 3. Initialise and format the data disk (64 KB allocation unit for file servers is common), and match drive letters to the source if apps rely on them.
 4. Install roles: File Server (+ DFS-N/DFS-R if used), Print Server, IIS, and so on.
 
 ### Phase 2: Seed the data
-5. Recreate shares with the same names/permissions: export on the source ([`Export-Shares.ps1`](scripts/powershell/Export-Shares.ps1)), import on the target ([`Import-Shares.ps1`](scripts/powershell/Import-Shares.ps1)).
+5. Recreate shares with the same names/permissions: export on the source ([`Export-Shares.ps1`](scripts/powershell/Export-Shares.ps1)), import on the target ([`Import-Shares.ps1`](scripts/powershell/Import-Shares.ps1)); `-PathMap` rewrites paths if the drive letters change:
+   ```powershell
+   # on the source
+   .\Export-Shares.ps1                      # writes .\shares-<SERVER>.json
+   # on the target
+   .\Import-Shares.ps1 -InFile .\shares-OLDFS01.json -PathMap @{ 'D:\' = 'F:\' } -WhatIf
+   .\Import-Shares.ps1 -InFile .\shares-OLDFS01.json -PathMap @{ 'D:\' = 'F:\' }
+   ```
+   `paths.csv` for the copy has two columns:
+   ```text
+   Source,Destination
+   \\OLDFS01\D$\Shares\Finance,F:\Shares\Finance
+   \\OLDFS01\D$\Shares\HR,F:\Shares\HR
+   ```
 6. Run the **seed** pass from the **target** pulling from the source (keeps the source CPU free):
-   `.\Invoke-RobocopyMigration.ps1 -Mode Seed -MapFile .\paths.csv`
+   ```powershell
+   .\Invoke-RobocopyMigration.ps1 -Mode DryRun -MapFile .\paths.csv     # /L listing only
+   .\Invoke-RobocopyMigration.ps1 -Mode Seed   -MapFile .\paths.csv -Threads 32 -LogDir C:\MigrationLogs
+   ```
 7. Review the logs: failed files, long paths, access denied. Fix and rerun.
 
 ### Phase 3: Delta passes
@@ -84,7 +118,7 @@ Seed time (hours) ≈ data (GB) × 8 / (usable Mbps × 3.6). Example: 2 TB over 
 
 ### Phase 4: Cutover (change window)
 9. Block writes on the source: set shares to read-only (or stop the Server service after users are out).
-10. Final pass: `-Mode Final` (mirror with `/MIR`, so deletions are also synced).
+10. Final pass: `.\Invoke-RobocopyMigration.ps1 -Mode Final -MapFile .\paths.csv -Confirm` (mirror with `/MIR`, so deletions are also synced).
 11. Switch access:
     - **DFS-N:** add the new target, disable the old one (users reconnect transparently).
     - **Alias:** rename/retire the old server, create a DNS CNAME old→new, register SPNs (`setspn -S host/oldname newserver`), set `DisableStrictNameChecking` and `OptionalNames` on the new server.
@@ -134,8 +168,20 @@ Until the source is decommissioned: re-enable the source shares as read-write, s
 2. Keep every Robocopy log; they are the evidence that nothing was missed.
 3. Rebuild is the time to fix permissions, and the worst time to change them silently. Agree any permission clean-up separately.
 
-## 9. Handover
-Share inventory (before/after), Robocopy summary logs, DFS/DNS changes, backup confirmation, decommission date for the old server.
-
 ## References
-Microsoft Learn: *Robocopy*, *Storage Migration Service overview*, *Azure Files identity-based authentication with AD DS*, *Azure File Sync*, *AzCopy*, *Back up and restore SQL Server to URL*, *Printer migration*.
+**Microsoft Learn**
+- [robocopy command reference](https://learn.microsoft.com/windows-server/administration/windows-commands/robocopy)
+- [Storage Migration Service overview](https://learn.microsoft.com/windows-server/storage/storage-migration-service/overview)
+- [Create a Windows VM with PowerShell](https://learn.microsoft.com/azure/virtual-machines/windows/quick-create-powershell)
+- [Azure Files overview](https://learn.microsoft.com/azure/storage/files/storage-files-introduction)
+- [Azure Files identity-based authentication with AD DS](https://learn.microsoft.com/azure/storage/files/storage-files-identity-ad-ds-overview)
+- [Azure File Sync](https://learn.microsoft.com/azure/storage/file-sync/file-sync-introduction)
+- [Get started with AzCopy](https://learn.microsoft.com/azure/storage/common/storage-use-azcopy-v10)
+- [Azure Data Box](https://learn.microsoft.com/azure/databox/data-box-overview)
+- [SQL Server backup to URL](https://learn.microsoft.com/sql/relational-databases/backup-restore/sql-server-backup-to-url)
+- [DFS Namespaces overview](https://learn.microsoft.com/windows-server/storage/dfs-namespaces/dfs-overview)
+- [Back up Azure VMs to a Recovery Services vault](https://learn.microsoft.com/azure/backup/backup-azure-arm-vms-prepare)
+
+**Terraform (azurerm)**
+- [azurerm_network_interface](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/network_interface)
+- [azurerm_storage_account](https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/storage_account)
