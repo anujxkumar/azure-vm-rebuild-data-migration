@@ -3,6 +3,17 @@
 > **Use this when:** lift-and-shift isn't the right move. The OS is old, the server is cluttered, or you want a clean build. You build **new** Azure VMs (new OS, hardened), then move the data and the role across: file shares, application data, SQL databases, printers.
 > **Platforms:** Azure VMs, Azure Files / File Sync, Robocopy, AzCopy, Storage Migration Service (Windows Admin Center), SQL Server backup/restore  ·  **Effort:** 1–5 days per server role  ·  **Risk:** Medium
 
+**At a glance**
+
+```mermaid
+flowchart LR
+  A["Old server<br/>cluttered OS"] --> B["Inventory roles,<br/>shares, apps"]
+  B --> C["New Azure VM<br/>clean build"]
+  A -- "Robocopy<br/>seed + delta" --> C
+  C --> D["Repoint shares,<br/>DNS, GPOs"]
+  D --> E["Retire old server"]
+```
+
 | What | Path |
 |---|---|
 | Build the target VM (PowerShell) | [`scripts/powershell/New-TargetVM.ps1`](scripts/powershell/New-TargetVM.ps1) |
