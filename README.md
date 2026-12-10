@@ -3,6 +3,13 @@
 > **Use this when:** lift-and-shift isn't the right move. The OS is old, the server is cluttered, or you want a clean build. You build **new** Azure VMs (new OS, hardened), then move the data and the role across: file shares, application data, SQL databases, printers.
 > **Platforms:** Azure VMs, Azure Files / File Sync, Robocopy, AzCopy, Storage Migration Service (Windows Admin Center), SQL Server backup/restore  ·  **Effort:** 1–5 days per server role  ·  **Risk:** Medium
 
+> [!NOTE]
+> **In plain words:** Sometimes copying an old server to the cloud just moves the mess. This guide builds a clean new server in Azure instead, then carefully moves the useful parts across: shared folders, application data, SQL databases and printers. It's like moving into a new flat and only packing what you actually use.
+>
+> **Who it helps:** Anyone with old (2012 R2 or 2016) or cluttered servers heading to Azure.  
+> **What you end up with:** Fresh, supported Azure servers (or Azure Files) holding the same data, and the old servers retired.  
+> **Real-world size:** 1–5 days per server role.
+
 **At a glance**
 
 ```mermaid
