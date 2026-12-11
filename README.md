@@ -186,6 +186,15 @@ Until the source is decommissioned: re-enable the source shares as read-write, s
 2. Keep every Robocopy log; they are the evidence that nothing was missed.
 3. Rebuild is the time to fix permissions, and the worst time to change them silently. Agree any permission clean-up separately.
 
+## Symptoms and error messages this guide helps with
+
+If you searched for one of these, you're in the right place:
+
+- **Rebuild an Azure VM on a new OS or generation and move the data**: Side-by-side rebuild instead of in-place upgrade.
+- **Copy files and NTFS permissions between Windows servers**: Robocopy options that keep ACLs.
+- **Move from Gen1 to Gen2 / Trusted Launch Azure VMs**: Why a rebuild is often simpler.
+- **Minimise downtime when replacing a file or app server VM**: Pre-seed, delta copy and cutover.
+
 ## References
 **Microsoft Learn**
 - [robocopy command reference](https://learn.microsoft.com/windows-server/administration/windows-commands/robocopy)
